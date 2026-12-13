@@ -34,90 +34,94 @@ class DatasetPreprocessor:
         for i, dataset in enumerate(datasets):
             self.logger.info(f"Preprocessing dataset {i}...")
 
-            X_train, X_test, y_train, y_test = dataset
-            data = Dataset(X_train.copy(), X_test.copy(), y_train.copy(), y_test.copy())
+            is_folds = isinstance(dataset, list)
+            splits = dataset if is_folds else [dataset]
+            processed_splits = []
 
-            preprocess_configs = self.config.data_manager.dataset[i].preprocess or []
-            #if not preprocess_configs:
-            #    preprocessed_datasets.append(processed_df)
-            #    continue
-            ordered_configs = (
-                [c for c in preprocess_configs
-                 if c.method not in (PreprocessMethod.REMOVE_CLASS, PreprocessMethod.REMOVE_DUPLICATE_ROWS)]
-                + [c for c in preprocess_configs if c.method == PreprocessMethod.REMOVE_DUPLICATE_ROWS]
-            )
+            for split in splits:
+                X_train, X_test, y_train, y_test = split
+                data = Dataset(X_train.copy(), X_test.copy(), y_train.copy(), y_test.copy())
 
-            for config in ordered_configs:
-                method = config.method
+                preprocess_configs = self.config.data_manager.dataset[i].preprocess or []
+                ordered_configs = (
+                    [c for c in preprocess_configs
+                     if c.method not in (PreprocessMethod.REMOVE_CLASS, PreprocessMethod.REMOVE_DUPLICATE_ROWS)]
+                    + [c for c in preprocess_configs if c.method == PreprocessMethod.REMOVE_DUPLICATE_ROWS]
+                )
 
-                self.logger.debug(f"Applying preprocessing method: {method.value}")
+                for config in ordered_configs:
+                    method = config.method
 
-                # Determine columns to apply the transformation on
-                if config.auto_columns:
-                    if method in [
-                        PreprocessMethod.MIN_MAX,
-                        PreprocessMethod.STANDARD,
-                        PreprocessMethod.IMPUTE_MEAN,
-                        PreprocessMethod.IMPUTE_MEDIAN,
-                    ]:
-                        cols = data.X_train.select_dtypes(include=["number"]).columns.tolist()
-                    elif method in [PreprocessMethod.LABEL, PreprocessMethod.ONE_HOT]:
-                        cols = data.X_train.select_dtypes(include=["object", "category", "string"]).columns.tolist()
-                    elif method == PreprocessMethod.IMPUTE_MOST_FREQUENT:
-                        cols = data.X_train.columns.tolist()
+                    self.logger.debug(f"Applying preprocessing method: {method.value}")
+
+                    # Determine columns to apply the transformation on
+                    if config.auto_columns:
+                        if method in [
+                            PreprocessMethod.MIN_MAX,
+                            PreprocessMethod.STANDARD,
+                            PreprocessMethod.IMPUTE_MEAN,
+                            PreprocessMethod.IMPUTE_MEDIAN,
+                        ]:
+                            cols = data.X_train.select_dtypes(include=["number"]).columns.tolist()
+                        elif method in [PreprocessMethod.LABEL, PreprocessMethod.ONE_HOT]:
+                            cols = data.X_train.select_dtypes(include=["object", "category", "string"]).columns.tolist()
+                        elif method == PreprocessMethod.IMPUTE_MOST_FREQUENT:
+                            cols = data.X_train.columns.tolist()
+                        else:
+                            cols = config.columns or []  # Fallback to specified columns
                     else:
-                        cols = config.columns or []  # Fallback to specified columns
-                else:
-                    cols = config.columns or []
+                        cols = config.columns or []
 
-                # never preprocess "target_label" or "attack_category" remove from cols
-                cols = [col for col in cols if col not in InternalLabel.__values__()]
+                    # never preprocess "target_label" or "attack_category" remove from cols
+                    cols = [col for col in cols if col not in InternalLabel.__values__()]
 
-                match method:
-                    case PreprocessMethod.REMOVE_DUPLICATE_ROWS:
-                        data = self._remove_duplicate_rows(data)
-                    case PreprocessMethod.REMOVE_NAN_ROWS:
-                        data.X_train.replace([np.inf, -np.inf], np.nan, inplace=True)
-                        data.X_test.replace([np.inf, -np.inf], np.nan, inplace=True)
+                    match method:
+                        case PreprocessMethod.REMOVE_DUPLICATE_ROWS:
+                            data = self._remove_duplicate_rows(data)
+                        case PreprocessMethod.REMOVE_NAN_ROWS:
+                            data.X_train.replace([np.inf, -np.inf], np.nan, inplace=True)
+                            data.X_test.replace([np.inf, -np.inf], np.nan, inplace=True)
 
-                        train_mask = data.X_train.notna().all(axis=1)
-                        test_mask = data.X_test.notna().all(axis=1)
+                            train_mask = data.X_train.notna().all(axis=1)
+                            test_mask = data.X_test.notna().all(axis=1)
 
-                        data.X_train = data.X_train.loc[train_mask]
-                        data.y_train = data.y_train.loc[train_mask]
+                            data.X_train = data.X_train.loc[train_mask]
+                            data.y_train = data.y_train.loc[train_mask]
 
-                        data.X_test = data.X_test.loc[test_mask]
-                        data.y_test = data.y_test.loc[test_mask]
+                            data.X_test = data.X_test.loc[test_mask]
+                            data.y_test = data.y_test.loc[test_mask]
 
-                    case PreprocessMethod.REMOVE_SINGLE_VALUE_COLUMNS:
-                        data = self._remove_single_value_columns(data, cols)
-                    case PreprocessMethod.REMOVE_CLASS:
-                        data = self._remove_class(data, cols)
-                    case PreprocessMethod.REMOVE_COLUMNS:
-                        data = self._remove_columns(data, cols)
-                    case PreprocessMethod.MIN_MAX:
-                        data = self._scale_min_max(data, cols)
-                    case PreprocessMethod.STANDARD:
-                        data = self._scale_standard(data, cols)
-                    case PreprocessMethod.LABEL:
-                        data = self._encode_label(data, cols)
-                    case PreprocessMethod.ONE_HOT:
-                        data = self._encode_one_hot(data, cols)
-                    case PreprocessMethod.IMPUTE_MEAN:
-                        data = self._impute(data, cols, strategy="mean")
-                    case PreprocessMethod.IMPUTE_MEDIAN:
-                        data = self._impute(data, cols, strategy="median")
-                    case PreprocessMethod.IMPUTE_MOST_FREQUENT:
-                        data = self._impute(data, cols, strategy="most_frequent")
-                    case PreprocessMethod.CAST_NUMERIC:
-                        data = self._cast_numeric(data, cols)
-                    case PreprocessMethod.NONE:
-                        self.logger.info("Preprocessing method 'none' specified; no action taken.")
-                    case _:
-                        self.logger.error(f"Unsupported normalization method: {method}")
-                        raise ValueError(f"Unsupported normalization method {method}")
+                        case PreprocessMethod.REMOVE_SINGLE_VALUE_COLUMNS:
+                            data = self._remove_single_value_columns(data, cols)
+                        case PreprocessMethod.REMOVE_CLASS:
+                            data = self._remove_class(data, cols)
+                        case PreprocessMethod.REMOVE_COLUMNS:
+                            data = self._remove_columns(data, cols)
+                        case PreprocessMethod.MIN_MAX:
+                            data = self._scale_min_max(data, cols)
+                        case PreprocessMethod.STANDARD:
+                            data = self._scale_standard(data, cols)
+                        case PreprocessMethod.LABEL:
+                            data = self._encode_label(data, cols)
+                        case PreprocessMethod.ONE_HOT:
+                            data = self._encode_one_hot(data, cols)
+                        case PreprocessMethod.IMPUTE_MEAN:
+                            data = self._impute(data, cols, strategy="mean")
+                        case PreprocessMethod.IMPUTE_MEDIAN:
+                            data = self._impute(data, cols, strategy="median")
+                        case PreprocessMethod.IMPUTE_MOST_FREQUENT:
+                            data = self._impute(data, cols, strategy="most_frequent")
+                        case PreprocessMethod.CAST_NUMERIC:
+                            data = self._cast_numeric(data, cols)
+                        case PreprocessMethod.NONE:
+                            self.logger.info("Preprocessing method 'none' specified; no action taken.")
+                        case _:
+                            self.logger.error(f"Unsupported normalization method: {method}")
+                            raise ValueError(f"Unsupported normalization method {method}")
 
-            preprocessed_datasets.append((data.X_train, data.X_test, data.y_train, data.y_test))
+                processed_splits.append((data.X_train, data.X_test, data.y_train, data.y_test))
+
+            preprocessed_datasets.append(processed_splits if is_folds else processed_splits[0])
 
         self.logger.info("All datasets have been preprocessed.")
 

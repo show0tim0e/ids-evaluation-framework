@@ -52,9 +52,11 @@ class DatasetAnalyser:
     ) -> List[Dict[str, Any]]:
         datasets_info = []
 
-        for i, df in enumerate(datasets):
+        for i, entry in enumerate(datasets):
             dataset_name = self.config.data_manager.dataset[i].name
             target_col = self.config.data_manager.split.target_column
+
+            df = self._entry_as_dataframe(entry, target_col)
 
             # Basic statistics
             dataset_entry: Dict[str, Any] = {
@@ -75,6 +77,16 @@ class DatasetAnalyser:
             datasets_info.append(dataset_entry)
 
         return datasets_info
+
+    @staticmethod
+    def _entry_as_dataframe(entry: Union[pd.DataFrame, Split, Folds], target_col: str) -> pd.DataFrame:
+        if isinstance(entry, pd.DataFrame):
+            return entry
+        split = entry[0] if isinstance(entry, list) else entry
+        X_train, X_test, y_train, y_test = split
+        df = pd.concat([X_train, X_test], axis=0)
+        df[target_col] = pd.concat([y_train, y_test], axis=0)
+        return df
 
     def _summarize_dataframe(self, df: pd.DataFrame, target_col: str) -> Dict[str, Any]:
         numeric_cols = df.select_dtypes(include=["number"]).columns.tolist()
