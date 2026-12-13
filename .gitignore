@@ -11,6 +11,7 @@ $RECYCLE.BIN/
 # Project related
 .venv/
 build/
+out/
 dist/
 *.egg-info/
 examples/run_config/raw_data/*
