@@ -52,20 +52,25 @@ class DatasetFeatureSelector:
 
             self.logger.info(f"Applying feature selection method '{config.method.value}' to dataset {i}.")
 
-            data = self._load_dataset(dataset)
+            is_folds = isinstance(dataset, list)
+            splits = dataset if is_folds else [dataset]
 
-            match config.method:
-                case FeatureSelectionMethod.LOGISTIC_REGRESSION:
-                    processed_dataset = self._logistic_regression(data, i)
-                case FeatureSelectionMethod.VARIANCE_THRESHOLD:
-                    processed_dataset = self._variance_threshold(data, i)
-                case FeatureSelectionMethod.CORRELATION_THRESHOLD:
-                    processed_dataset = self._correlation_threshold(data, i)
-                case _:
-                    self.logger.error(f"Unsupported feature selection method: {config.method}")
-                    raise ValueError(f"Unsupported feature selection method: {config.method}")
+            processed = []
+            for split in splits:
+                data = self._load_dataset(split)
 
-            processed_datasets.append(processed_dataset)
+                match config.method:
+                    case FeatureSelectionMethod.LOGISTIC_REGRESSION:
+                        processed.append(self._logistic_regression(data, i))
+                    case FeatureSelectionMethod.VARIANCE_THRESHOLD:
+                        processed.append(self._variance_threshold(data, i))
+                    case FeatureSelectionMethod.CORRELATION_THRESHOLD:
+                        processed.append(self._correlation_threshold(data, i))
+                    case _:
+                        self.logger.error(f"Unsupported feature selection method: {config.method}")
+                        raise ValueError(f"Unsupported feature selection method: {config.method}")
+
+            processed_datasets.append(processed if is_folds else processed[0])
 
         self.logger.info("Feature selection completed for all datasets.")
 
